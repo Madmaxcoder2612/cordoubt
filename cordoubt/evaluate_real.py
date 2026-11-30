@@ -67,9 +67,13 @@ def make_folds(records: list[str]) -> list[list[str]]:
     return folds
 
 
-def _take(data, recs, rng, reg_cap):
-    """Stack windows of the given records; cap regular windows per record, keep all AF."""
-    X, y = [], []
+def _take(data, recs, rng, reg_cap, with_records: bool = False):
+    """Stack windows of the given records; cap regular windows per record, keep all AF.
+
+    With with_records=True, also return the record id of every window (used for the
+    record-level bootstrap in clinical_summary). The random draws are the same either way.
+    """
+    X, y, rid = [], [], []
     for r in recs:
         Xr, yr = data[r]
         if len(yr) == 0:
@@ -80,7 +84,85 @@ def _take(data, recs, rng, reg_cap):
         idx = np.concatenate([reg, np.flatnonzero(yr == 1)]).astype(int)
         X.append(Xr[idx])
         y.append(yr[idx])
+        rid.append(np.full(len(idx), r))
+    if with_records:
+        return np.concatenate(X), np.concatenate(y), np.concatenate(rid)
     return np.concatenate(X), np.concatenate(y)
+
+
+CLINICAL_SETTINGS = [("main", "none", 0.0), ("validated", "none", 0.0), ("main", "motion", 1.0), ("validated", "motion", 1.0)]
+N_BOOT = 2000
+
+
+def clinical_rates(y, naive, answered, label) -> dict[str, float]:
+    """Screening numbers in clinical terms, per 100 windows of each true class.
+
+    AF is the condition being screened for (positive class).
+    * naive_sensitivity: share of AF windows the naive model calls AF.
+    * naive_specificity: share of regular windows the naive model calls regular.
+    * For Cordoubt every window ends in exactly one of three outcomes, so per class
+      the three shares add up to 1: AF windows are flagged as AF, sent to
+      "can't tell", or missed (called regular); regular windows are cleared as
+      regular, sent to "can't tell", or raised as a false alarm (called AF).
+    * Sensitivity and specificity among answered windows are also given, but they
+      hide the refusals, so read them together with the "can't tell" shares.
+    """
+    af, reg = y == 1, y == 0
+    out = {
+        "naive_sensitivity": float(np.mean(naive[af] == 1)),
+        "naive_specificity": float(np.mean(naive[reg] == 0)),
+        "af_flagged": float(np.mean(answered[af] & (label[af] == 1))),
+        "af_cant_tell": float(np.mean(~answered[af])),
+        "af_missed": float(np.mean(answered[af] & (label[af] == 0))),
+        "regular_cleared": float(np.mean(answered[reg] & (label[reg] == 0))),
+        "regular_cant_tell": float(np.mean(~answered[reg])),
+        "regular_false_alarm": float(np.mean(answered[reg] & (label[reg] == 1))),
+    }
+    a_af, a_reg = answered & af, answered & reg
+    out["sensitivity_among_answered"] = float(np.mean(label[a_af] == 1)) if a_af.any() else float("nan")
+    out["specificity_among_answered"] = float(np.mean(label[a_reg] == 0)) if a_reg.any() else float("nan")
+    return out
+
+
+def clinical_summary(pooled, seed: int = 11, n_boot: int = N_BOOT) -> list[dict]:
+    """Clinical numbers with 95% record-level bootstrap intervals.
+
+    Windows from one record are not independent, so the interval resamples RECORDS,
+    not windows: AF records and the other records are resampled separately (with
+    replacement), so every bootstrap sample keeps AF in it. With AF in only seven
+    records the AF intervals are wide; that width is the honest answer.
+    """
+    rng = np.random.default_rng(seed)
+    rows = []
+    for kind, fault, sev in CLINICAL_SETTINGS:
+        p = pooled.get((kind, None, fault, sev))
+        if p is None:
+            continue
+        y = np.concatenate(p["y"])
+        naive = np.concatenate(p["naive"])
+        ans = np.concatenate(p["answered"])
+        lab = np.concatenate(p["label"])
+        rec = np.concatenate(p["rec"])
+        point = clinical_rates(y, naive, ans, lab)
+        recs_af = sorted({r for r in rec if r in AF_RECORDS})
+        recs_other = sorted({r for r in rec if r not in AF_RECORDS})
+        by_rec = {r: np.flatnonzero(rec == r) for r in set(rec)}
+        boots = {k: [] for k in point}
+        for _ in range(n_boot):
+            pick = list(rng.choice(recs_af, len(recs_af))) + list(rng.choice(recs_other, len(recs_other)))
+            idx = np.concatenate([by_rec[r] for r in pick])
+            b = clinical_rates(y[idx], naive[idx], ans[idx], lab[idx])
+            for k, v in b.items():
+                boots[k].append(v)
+        for k, v in point.items():
+            arr = np.array(boots[k], dtype=float)
+            arr = arr[~np.isnan(arr)]
+            lo, hi = (np.percentile(arr, [2.5, 97.5]) if len(arr) else (np.nan, np.nan))
+            rows.append({"setting": kind, "fault": fault, "severity": sev, "measure": k,
+                         "value": v, "ci95_low": float(lo), "ci95_high": float(hi),
+                         "n_af_windows": int((y == 1).sum()), "n_regular_windows": int((y == 0).sum()),
+                         "n_af_records": len(recs_af), "n_other_records": len(recs_other)})
+    return rows
 
 
 def _summarise(p) -> dict[str, float]:
@@ -146,7 +228,8 @@ def run(seed: int = 5):
     pooled: dict[tuple, dict] = {}
 
     def add(key, y, naive, decisions):
-        p = pooled.setdefault(key, {"y": [], "naive": [], "answered": [], "label": []})
+        p = pooled.setdefault(key, {"y": [], "naive": [], "answered": [], "label": [], "rec": []})
+        p["rec"].append(rte)
         p["y"].append(y)
         p["naive"].append(naive)
         p["answered"].append(np.array([d.label is not None for d in decisions]))
@@ -161,7 +244,7 @@ def run(seed: int = 5):
         train_recs = [r for r in rest if r not in cal_recs]
         Xtr, ytr = _take(data, train_recs, rng, 120)
         Xca, yca = _take(data, cal_recs, rng, 60)
-        Xte, yte = _take(data, test_recs, rng, 60)
+        Xte, yte, rte = _take(data, test_recs, rng, 60, with_records=True)
         assert not set(train_recs) & set(test_recs) and not set(cal_recs) & set(test_recs)
         model = RhythmModel(class_weight="balanced").fit(extract_features_batch(Xtr), ytr)
         feats_ca = extract_features_batch(Xca)
@@ -198,7 +281,7 @@ def run(seed: int = 5):
     rows = []
     for (kind, param, fault, sev), p in sorted(pooled.items(), key=lambda kv: (kv[0][0], str(kv[0][1]), kv[0][2], kv[0][3])):
         rows.append({"kind": kind, "param": param if param is not None else "", "fault": fault, "severity": sev, **_summarise(p)})
-    return rows, selections
+    return rows, selections, clinical_summary(pooled)
 
 
 def _write_csv(path: Path, rows) -> None:
@@ -210,8 +293,10 @@ def _write_csv(path: Path, rows) -> None:
             w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()})
 
 
-def save(rows, selections=None, out_dir: Path = RESULTS) -> None:
+def save(rows, selections=None, out_dir: Path = RESULTS, clinical=None) -> None:
     out_dir.mkdir(exist_ok=True)
+    if clinical:
+        _write_csv(out_dir / "real_mitdb_clinical.csv", clinical)
     main = [r for r in rows if r["kind"] == "main"]
     validated = [r for r in rows if r["kind"] == "validated"]
     sens = [r for r in rows if r["kind"] in ("alpha", "margin")]
@@ -304,8 +389,11 @@ def save(rows, selections=None, out_dir: Path = RESULTS) -> None:
 
 
 if __name__ == "__main__":
-    out, sel = run()
-    save(out, sel)
+    out, sel, clin = run()
+    save(out, sel, clinical=clin)
+    print("clinical numbers (95% record-level bootstrap):")
+    for c in clin:
+        print(f"  {c['setting']:>9s} {c['fault']:>6s} {c['severity']:.1f} {c['measure']:>27s} {c['value']:.3f} [{c['ci95_low']:.3f}, {c['ci95_high']:.3f}]")
     for fold in sorted({s["fold"] for s in sel}):
         picked = next(s for s in sel if s["fold"] == fold and s["chosen"])
         print(f"fold {fold}: validation chose margin {picked['margin']} (avg wrong {picked['val_wrong_avg']:.3f}, clean answered {picked['val_clean_answered']:.3f})")

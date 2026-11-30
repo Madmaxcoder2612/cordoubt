@@ -48,6 +48,46 @@ def test_loaded_windows_have_expected_shape_and_labels():
     assert ya.sum() > 50  # record 203 has long stretches of atrial fibrillation
 
 
+# ---------- clinical numbers ----------
+
+
+def _toy_outcomes():
+    import numpy as np
+
+    # 4 AF windows: flagged, flagged, can't tell, missed; 4 regular: cleared x2, can't tell, false alarm
+    y = np.array([1, 1, 1, 1, 0, 0, 0, 0])
+    naive = np.array([1, 1, 0, 0, 0, 0, 1, 1])
+    answered = np.array([True, True, False, True, True, True, False, True])
+    label = np.array([1, 1, -1, 0, 0, 0, -1, 1])
+    rec = np.array(["201", "201", "203", "203", "100", "100", "101", "101"])
+    return y, naive, answered, label, rec
+
+
+def test_clinical_rates_three_outcomes_add_up_per_class():
+    from cordoubt.evaluate_real import clinical_rates
+
+    y, naive, answered, label, _ = _toy_outcomes()
+    r = clinical_rates(y, naive, answered, label)
+    assert r["af_flagged"] == 0.5 and r["af_cant_tell"] == 0.25 and r["af_missed"] == 0.25
+    assert r["regular_cleared"] == 0.5 and r["regular_cant_tell"] == 0.25 and r["regular_false_alarm"] == 0.25
+    assert r["naive_sensitivity"] == 0.5 and r["naive_specificity"] == 0.5
+    assert abs(r["sensitivity_among_answered"] - 2 / 3) < 1e-12  # refusals are left out here
+    assert abs(r["specificity_among_answered"] - 2 / 3) < 1e-12
+
+
+def test_clinical_summary_bootstraps_records_with_a_fixed_seed():
+    from cordoubt.evaluate_real import clinical_summary
+
+    y, naive, answered, label, rec = _toy_outcomes()
+    pooled = {("main", None, "none", 0.0): {"y": [y], "naive": [naive], "answered": [answered], "label": [label], "rec": [rec]}}
+    rows = clinical_summary(pooled, n_boot=200)
+    assert {r["measure"] for r in rows} >= {"af_flagged", "af_missed", "regular_false_alarm"}
+    for r in rows:
+        assert 0.0 <= r["ci95_low"] <= r["ci95_high"] <= 1.0
+        assert r["n_af_records"] == 2 and r["n_other_records"] == 2  # records, not windows, are counted
+    assert clinical_summary(pooled, n_boot=200) == rows  # fixed seed: same numbers every run
+
+
 # ---------- credit and citation must not get lost ----------
 
 

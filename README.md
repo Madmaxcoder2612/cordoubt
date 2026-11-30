@@ -1,3 +1,5 @@
+<img src="assets/logo.svg" alt="Cordoubt logo: a heart drawn as an outline, with an ECG trace inside that ends in a question mark" width="120" align="right">
+
 # Cordoubt: a heart-rhythm screener that knows when not to trust itself
 
 [![CI](https://github.com/Madmaxcoder2612/cordoubt/actions/workflows/ci.yml/badge.svg)](https://github.com/Madmaxcoder2612/cordoubt/actions/workflows/ci.yml)
@@ -25,8 +27,11 @@ The name is *cor* (Latin for heart) plus *doubt*: a heart-rhythm model that doub
 - [Repository layout](#repository-layout)
 - [Third-party material](#third-party-material)
 - [Privacy and EU rules](#privacy-and-eu-rules)
+  - [Evaluation in clinical terms](#evaluation-in-clinical-terms)
+- [Who benefits, and who could be harmed](#who-benefits-and-who-could-be-harmed)
 - [Limitations](#limitations)
 - [Next steps](#next-steps)
+- [How this was made](#how-this-was-made)
 
 ## The idea
 
@@ -147,6 +152,39 @@ What this says, without softening it:
 
 *Figure 5. Class-balanced, untouched test records. Sources: [results/real_mitdb_validated.csv](results/real_mitdb_validated.csv) and [results/real_mitdb_margin_selection.csv](results/real_mitdb_margin_selection.csv). Contains information from the MIT-BIH Arrhythmia Database, which is made available under the ODC Attribution License; see [NOTICE](NOTICE).*
 
+### Evaluation in clinical terms
+
+The same held-out windows, counted the way a screening test is read. Atrial fibrillation is the condition screened for. A naive screener has two outcomes per window; Cordoubt has three, because "can't tell" is an outcome too. So per 100 windows of each true class:
+
+- **AF windows:** flagged as AF, sent to "can't tell", or **missed** (called regular). A miss is false reassurance.
+- **Regular windows:** cleared, sent to "can't tell", or raised as a **false alarm**.
+
+Brackets are 95% intervals from a **record-level bootstrap** (2,000 resamples of records, not windows, because windows from one person are not independent; AF records and the other records resampled separately, seed fixed). With AF in only 7 records, the AF intervals are wide; that is the honest size of the uncertainty.
+
+| Per 100 windows | Naive | Cordoubt, default gate | Cordoubt, validated gate |
+|---|---|---|---|
+| **Clean signal** | | | |
+| AF flagged (sensitivity for naive) | 84 [76 to 93] | 79 [72 to 89] | 76 [67 to 86] |
+| AF sent to "can't tell" | – | 11 [7 to 14] | 15 [8 to 22] |
+| **AF missed** | **16** | **10 [4 to 14]** | **9 [4 to 14]** |
+| Regular cleared (specificity for naive) | 87 [79 to 93] | 78 [70 to 86] | 74 [64 to 82] |
+| Regular sent to "can't tell" | – | 10 [6 to 14] | 16 [9 to 23] |
+| Regular raised as false alarm | 13 | 12 [6 to 20] | 11 [5 to 18] |
+| **Heavy movement (strength 1.0)** | | | |
+| **AF missed** | 9 | 6 [2 to 13] | 1 [0 to 2] |
+| AF sent to "can't tell" | – | 7 [3 to 12] | 68 [42 to 99] |
+| Regular raised as false alarm | 87 | 81 [77 to 85] | 20 [12 to 30] |
+| Regular sent to "can't tell" | – | 11 [9 to 14] | 79 [70 to 88] |
+
+How to read it:
+
+- **On clean signals, Cordoubt misses about 10 AF windows in 100, against the naive model's 16.** It does not find more AF (it flags 79 against 84); it sends uncertain windows to "can't tell", a request to measure again rather than false reassurance. The price is about 10 to 16 regular windows in 100 that also get "can't tell". The intervals overlap, so this gain is suggestive, not proven.
+- **Heavy movement mostly causes false alarms, not misses.** It makes beat timing look irregular. The naive model raises a false alarm on 87 of 100 regular windows; the validated gate cuts that to 20 by refusing most windows.
+- Among answered windows only, Cordoubt's sensitivity is 89% [84 to 96] and specificity 87% [78 to 94] on clean data. Those numbers hide the refusals, so they are not shown as the headline.
+- **Where it stops being useful:** heavy movement with the default gate (81 false alarms in 100), and any setting where most windows end in "can't tell", because a screener that rarely answers sends the problem back to a person.
+
+*Source: [results/real_mitdb_clinical.csv](results/real_mitdb_clinical.csv), written by `python -m cordoubt.evaluate_real` (the function `clinical_summary`). Contains information from the MIT-BIH Arrhythmia Database, which is made available under the ODC Attribution License; see [NOTICE](NOTICE).*
+
 ## The browser lab
 
 The lab lives in [lab/](lab/). Open `lab/index.html`, or serve the folder and open it:
@@ -175,7 +213,7 @@ Activate the environment (`.venv\Scripts\activate` on Windows, `source .venv/bin
 pip install -r requirements.txt
 ```
 
-Run the tests (30 tests, about 10 seconds; the few that need the MIT-BIH recordings skip themselves if you have not downloaded them):
+Run the tests (37 tests, about 10 seconds; the few that need the MIT-BIH recordings skip themselves if you have not downloaded them):
 
 ```bash
 python -m pytest -q
@@ -219,9 +257,10 @@ python tools/check_lab_offline.py
 | [cordoubt/evaluate.py](cordoubt/evaluate.py) | Subject-wise split, fault sweep, gate-strictness sweep, charts |
 | [cordoubt/export_lab.py](cordoubt/export_lab.py) | Precomputes everything the lab shows |
 | [cordoubt/realdata.py](cordoubt/realdata.py) | Reads MIT-BIH recordings, resamples, scales, windows and labels them (changes listed in the file) |
-| [cordoubt/evaluate_real.py](cordoubt/evaluate_real.py) | Record-wise folds, fault sweep and the two sensitivity checks on real data |
+| [cordoubt/evaluate_real.py](cordoubt/evaluate_real.py) | Record-wise folds, fault sweep, the two sensitivity checks and the clinical numbers with record-level bootstrap intervals on real data |
 | [tools/download_mitdb.py](tools/download_mitdb.py) | Downloads the open MIT-BIH data from PhysioNet into `data/` (not committed) |
 | [tools/check_lab_offline.py](tools/check_lab_offline.py) | Fails if the lab contains an outside address or a network or storage call |
+| [tools/make_logo.py](tools/make_logo.py) | Draws the logo in `assets/` from plain shapes (original, no fonts or outside images) |
 
 The gate checks: a flat line, fast noise, uneven beat heights, beats that do not look alike (a template correlation), and an implausible beat count. Slow drift and clipping only raise a warning, because they do not move beat timing for this detector.
 
@@ -236,6 +275,7 @@ GitHub Actions runs the tests and the offline check on every push.
 ├── tools/                 Offline check for the lab, MIT-BIH download script
 ├── lab/                   Browser lab (HTML, CSS, JS, precomputed data)
 ├── results/               Generated tables and charts (real-data ones carry the credit notice)
+├── assets/                Logo (drawn by tools/make_logo.py)
 ├── NOTICE                 Credits, licences and citations for third-party data and software
 ├── data/                  Created by the download script, not committed
 └── .github/workflows/     CI
@@ -279,6 +319,26 @@ The authors and PhysioNet do not endorse this project. The complete list, includ
 - If you host the lab on a web host (for example GitHub Pages), the **host** may log visitor IP addresses. The lab itself collects nothing. A public website may also need an Impressum under German law; that depends on who runs it and why, and this README is not legal advice.
 - Not a medical device. See [Limitations](#limitations).
 
+## Who benefits, and who could be harmed
+
+Cordoubt is a teaching demo, so nobody should rely on it. This section describes the people a screener built on this idea would affect.
+
+**Who could benefit**
+
+- **People using wearable ECG at home**, for example someone checking for atrial fibrillation after a stroke, who today can get a confident answer from a recording that was junk.
+- **Clinicians who review wearable alerts.** A "bad signal, record again" result is cheaper to handle than a confident wrong one.
+- **Device and software teams.** The fault-injection tables are a pattern for testing their own screeners before people use them.
+
+**Who could be harmed, and how**
+
+| Error | Who is harmed | How | What Cordoubt does about it |
+|---|---|---|---|
+| **AF missed** (called regular) | A person with AF | False reassurance: they skip a doctor visit, and untreated AF raises stroke risk | Fewer misses than the naive model on clean data (10 against 16 in 100), but not zero, and the intervals overlap |
+| **False alarm** (regular called AF) | A healthy person, and the clinic | Worry, extra appointments, alarm fatigue that makes later real alarms easier to ignore | Under heavy movement the validated gate cuts false alarms from 87 to 20 in 100; the default gate does not (81) |
+| **Too many "can't tell"** | Anyone who needs an answer | Repeated measurements, frustration, giving up on the device; a check that never answers protects nobody | The price is shown openly: about 10 to 16 in 100 clean windows, and most windows under heavy movement |
+| **Over-trust in "can't tell" as a safety net** | Users, and builders who copy the idea | The gate only knows the faults it was tested on. A new kind of fault can still produce a confident wrong answer | Stated in [Limitations](#limitations); untested faults are the first item of the plan below |
+| **Uneven performance** | Groups the data does not cover | MIT-BIH comes from 47 people recorded in one US hospital lab in 1975 to 1979, one lead, adults. AF is in 7 records. Performance for other ages, skin, devices and placements is unknown | Not addressed; a second dataset is in the plan below |
+
 ## Limitations
 
 - **The lab and the main experiments use synthetic data.** Real ECG is messier, with other rhythms, other morphologies and other failure modes. The [real-data check](#real-data-check-mit-bih) shows that some results hold (noise, lost samples, lifted electrode) and some do not (movement).
@@ -296,11 +356,16 @@ The authors and PhysioNet do not endorse this project. The complete list, includ
 
 ## Next steps
 
-1. Widen the margin grid below 0.5 (the validation choice hit its lower edge), and choose the "can't tell" level on validation records too.
-2. Add features that see more than beat timing (for example P-wave and beat-shape features) so the classifier itself is stronger on real data.
-3. Test faults the gate was not designed against, and report what it misses.
-4. Try more rhythm classes and a second open dataset.
-5. Write a short safety case for the abstain function: hazards, detection, residual risk.
+What I would do with another month, in order:
+
+1. **Week 1: faults nobody designed for.** Use the open noise recordings in the MIT-BIH Noise Stress Test Database (real electrode motion and muscle noise, not my synthetic ones) and report what the gate misses. Widen the margin grid below 0.5 (the validation choice hit its lower edge) and choose the "can't tell" level on validation records too.
+2. **Week 2: a second dataset.** Repeat the record-level evaluation on a second open AF database with more people, to see whether the numbers above survive a new population.
+3. **Week 3: a stronger classifier.** Add features that see more than beat timing (for example P-wave and beat-shape features), and check whether "can't tell" still adds value once the base model is better.
+4. **Week 4: a short safety case** for the abstain function: hazards (the table above), how each is detected, and the residual risk, written so a reviewer can check every claim against a results file.
+
+## How this was made
+
+AI tools: I built this with an AI coding assistant (Claude, by Anthropic). It wrote most of the code and first drafts of the text under my direction. I set the problem and the safety angle, made the design and scope decisions, ran and checked every result, wrote down what the numbers do and do not show, and recorded the demo.
 
 ## License
 
