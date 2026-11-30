@@ -20,9 +20,9 @@ import numpy as np  # noqa: E402
 from matplotlib.patches import Circle, FancyBboxPatch  # noqa: E402
 
 OUT = Path(__file__).resolve().parent.parent / "assets"
-BG = "#1f2a24"
-GREEN = "#3fae6b"
-LIGHT = "#f2f5f3"
+BG = "#1b2a41"  # navy
+GREEN = "#ff6b6b"  # coral heart (name kept from the first version)
+LIGHT = "#f4f6fb"
 
 
 def heart(t):
