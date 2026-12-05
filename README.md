@@ -1,4 +1,4 @@
-<img src="assets/logo.svg" alt="Cordoubt logo: a heart drawn as an outline, with an ECG trace inside that ends in a question mark" width="120" align="right">
+<img src="assets/logo.png" alt="Cordoubt logo: a signal that splits into a clean heartbeat and a coral question mark, glowing on a dark navy rounded square" width="120" align="right">
 
 # Cordoubt: a heart-rhythm screener that knows when not to trust itself
 
@@ -213,7 +213,7 @@ Activate the environment (`.venv\Scripts\activate` on Windows, `source .venv/bin
 pip install -r requirements.txt
 ```
 
-Run the tests (37 tests, about 10 seconds; the few that need the MIT-BIH recordings skip themselves if you have not downloaded them):
+Run the tests (64 tests, about 16 seconds; the few that need the MIT-BIH recordings skip themselves if you have not downloaded them):
 
 ```bash
 python -m pytest -q
@@ -260,7 +260,7 @@ python tools/check_lab_offline.py
 | [cordoubt/evaluate_real.py](cordoubt/evaluate_real.py) | Record-wise folds, fault sweep, the two sensitivity checks and the clinical numbers with record-level bootstrap intervals on real data |
 | [tools/download_mitdb.py](tools/download_mitdb.py) | Downloads the open MIT-BIH data from PhysioNet into `data/` (not committed) |
 | [tools/check_lab_offline.py](tools/check_lab_offline.py) | Fails if the lab contains an outside address or a network or storage call |
-| [tools/make_logo.py](tools/make_logo.py) | Draws the logo in `assets/` from plain shapes (original, no fonts or outside images) |
+| [tools/make_logo.py](tools/make_logo.py) | Draws the neon logo `assets/logo.png` from plain shapes (original, no fonts or outside images) |
 
 The gate checks: a flat line, fast noise, uneven beat heights, beats that do not look alike (a template correlation), and an implausible beat count. Slow drift and clipping only raise a warning, because they do not move beat timing for this detector.
 
